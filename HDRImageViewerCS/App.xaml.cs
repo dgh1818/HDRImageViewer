@@ -30,6 +30,13 @@ namespace HDRImageViewerCS
         /// </summary>
         public App()
         {
+#if VIEWER_SMOKE
+            UnhandledException += (sender, error) =>
+            {
+                try { File.WriteAllText(Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-exception.txt"), error.Exception.ToString()); }
+                catch (Exception) { }
+            };
+#endif
             this.InitializeComponent();
             this.Suspending += OnSuspending;
             // TODO: Add Resuming.
@@ -42,6 +49,14 @@ namespace HDRImageViewerCS
         /// <param name="e">Details about the launch request and process.</param>
         protected async override void OnLaunched(LaunchActivatedEventArgs e)
         {
+#if VIEWER_SMOKE
+            if (e.Arguments == "--viewer-smoke")
+            {
+                File.WriteAllText(Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-stages.txt"), "OnLaunched\n");
+                LaunchAppCommon(new DXViewerLaunchArgs { rawCommandLine = "--viewer-smoke" }, false);
+                return;
+            }
+#endif
             if (e.PreviousExecutionState == ApplicationExecutionState.Terminated)
             {
                 // TODO: Load state from previously suspended application and pass into LaunchApp.
@@ -51,7 +66,7 @@ namespace HDRImageViewerCS
 
             var args = new DXViewerLaunchArgs()
             {
-                initialFileToken = StorageApplicationPermissions.FutureAccessList.Add(defaultImage)
+                initialFile = defaultImage
             };
 
             LaunchAppCommon(args, e.PrelaunchActivated);
@@ -100,12 +115,12 @@ namespace HDRImageViewerCS
                         try
                         {
                             var file = await StorageFile.GetFileFromPathAsync(fullPath);
-                            launchArgs.initialFileToken = StorageApplicationPermissions.FutureAccessList.Add(file);
+                            launchArgs.initialFile = file;
                         }
                         catch
                         {
                             launchArgs.errorType |= ErrorDialogType.InvalidFile;
-                            launchArgs.initialFileToken = null;
+                            launchArgs.initialFile = null;
                             launchArgs.errorFilename = fullPath;
                         }
                     }
@@ -215,6 +230,10 @@ namespace HDRImageViewerCS
                 {
                     rootFrame.Navigate(typeof(DXViewerPage), launchArgs);
                 }
+                else if (rootFrame.Content is DXViewerPage page)
+                {
+                    _ = page.HandleActivationAsync(launchArgs);
+                }
                 // Ensure the current window is active
                 Window.Current.Activate();
             }
@@ -223,13 +242,14 @@ namespace HDRImageViewerCS
         // Invoked when the app is launched via the file type association for which the app has registered.
         protected override void OnFileActivated(Windows.ApplicationModel.Activation.FileActivatedEventArgs e)
         {
-            IStorageItem file = e.Files.First();
+            var file = e.Files.FirstOrDefault() as StorageFile;
+            if (file == null) return;
 
             var args = new DXViewerLaunchArgs()
             {
                 hideUI = false,
                 useFullscreen = false,
-                initialFileToken = StorageApplicationPermissions.FutureAccessList.Add(file)
+                initialFile = file
             };
 
             LaunchAppCommon(args, false);

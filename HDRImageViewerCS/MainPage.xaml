@@ -1,264 +1,141 @@
-﻿<Page
+<Page
     x:Class="HDRImageViewerCS.DXViewerPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:HDRImageViewerCS"
     xmlns:dxr="using:DXRenderer"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d"
-    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
-    AllowDrop="True"
-    DragOver="Page_DragOver"
-    Drop="Page_Drop"
-    >
-    <!-- Keyboard accelerators -->
+    RequestedTheme="Dark" Background="#101115"
+    AllowDrop="True" DragOver="Page_DragOver" Drop="Page_Drop">
     <Page.KeyboardAccelerators>
-        <!-- NOTE: All toggle-style accelerators need WorkaroundShouldIgnoreAccelerator -->
-        <KeyboardAccelerator Key="H" Invoked="ToggleUIInvoked" />
-        <KeyboardAccelerator Key="F" Invoked="ToggleFullscreenInvoked" />
-        <KeyboardAccelerator Key="F11" Invoked="ToggleFullscreenInvoked" />
-        <KeyboardAccelerator Key="Escape" Invoked="EscapeFullscreenInvoked" />
-        <KeyboardAccelerator Key="F1" Modifiers="Control" Invoked="ToggleExperimentalToolsInvoked" />
-        <KeyboardAccelerator Key="Left" Invoked="PrevImageInvoked" />
-        <KeyboardAccelerator Key="Right" Invoked="NextImageInvoked" />
+        <KeyboardAccelerator Key="H" Invoked="ToggleUIInvoked"/>
+        <KeyboardAccelerator Key="F" Invoked="ToggleFullscreenInvoked"/>
+        <KeyboardAccelerator Key="F11" Invoked="ToggleFullscreenInvoked"/>
+        <KeyboardAccelerator Key="Escape" Invoked="EscapeFullscreenInvoked"/>
+        <KeyboardAccelerator Key="F1" Modifiers="Control" Invoked="ToggleExperimentalToolsInvoked"/>
+        <KeyboardAccelerator Key="Left" Invoked="PrevImageInvoked"/>
+        <KeyboardAccelerator Key="Right" Invoked="NextImageInvoked"/>
     </Page.KeyboardAccelerators>
-
     <Grid>
         <Grid.Resources>
-            <Style TargetType="TextBlock">
-                <Setter Property="VerticalAlignment" Value="Center" />
-                <!-- Margin: left, top, right, bottom -->
-                <Setter Property="Margin" Value="8, 0, 0, 0" />
-            </Style>
-            <Style TargetType="TextBlock" x:Key="SectionTitle">
-                <Setter Property="Margin" Value="8, 0, 8, 8" />
-                <Setter Property="FontWeight" Value="Bold" />
-            </Style>
-            <Style TargetType="TextBlock" x:Key="TrailingText">
-                <Setter Property="HorizontalAlignment" Value="Center" />
-                <Setter Property="Margin" Value="0, 0, 0, 8" />
-            </Style>
-            <Style TargetType="TextBlock" x:Key="InfoLine">
-                <Setter Property="Margin" Value="16, 0, 8, 0" />
-            </Style>
-            <Style TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
-                <Setter Property="HorizontalAlignment" Value="Stretch" />
-                <Setter Property="Margin" Value="8, 0, 8, 8" />
-            </Style>
-            <Style TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
-                <Setter Property="Margin" Value="8, 0, 0, 0" />
-                <Setter Property="MinWidth" Value="32" />
-            </Style>
-            <Style TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}">
-                <Setter Property="Margin" Value="8, 0, 8, 0" />
-            </Style>
-            <Style TargetType="MenuFlyoutSeparator">
-                <Setter Property="Margin" Value="16, 8, 16, 8" />
-            </Style>
-            <Style TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
-                <Setter Property="Margin" Value="8, 8, 8, 8" />
-            </Style>
-            <Style x:Key="NavigationButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="#99000000"/>
-                <Setter Property="Foreground" Value="White"/>
-                <Setter Property="BorderBrush" Value="#66FFFFFF"/>
-                <Setter Property="BorderThickness" Value="1"/>
-                <Setter Property="CornerRadius" Value="4"/>
-                <Setter Property="MinWidth" Value="100"/>
-                <Setter Property="FontWeight" Value="SemiBold"/>
-                <Setter Property="Opacity" Value="0.8"/>
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="Button">
-                            <Grid>
-                                <VisualStateManager.VisualStateGroups>
-                                    <VisualStateGroup x:Name="CommonStates">
-                                        <VisualState x:Name="Normal"/>
-                                        <VisualState x:Name="PointerOver">
-                                            <Storyboard>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Background" Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#CC000000"/>
-                                                </ObjectAnimationUsingKeyFrames>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Background" Storyboard.TargetProperty="BorderBrush">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#AAFFFFFF"/>
-                                                </ObjectAnimationUsingKeyFrames>
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Pressed">
-                                            <Storyboard>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Background" Storyboard.TargetProperty="Background">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#B3000000"/>
-                                                </ObjectAnimationUsingKeyFrames>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Background" Storyboard.TargetProperty="BorderBrush">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="#CCFFFFFF"/>
-                                                </ObjectAnimationUsingKeyFrames>
-                                            </Storyboard>
-                                        </VisualState>
-                                        <VisualState x:Name="Disabled">
-                                            <Storyboard>
-                                                <ObjectAnimationUsingKeyFrames Storyboard.TargetName="Background" Storyboard.TargetProperty="Opacity">
-                                                    <DiscreteObjectKeyFrame KeyTime="0" Value="0.4"/>
-                                                </ObjectAnimationUsingKeyFrames>
-                                            </Storyboard>
-                                        </VisualState>
-                                    </VisualStateGroup>
-                                </VisualStateManager.VisualStateGroups>
-
-                                <Border x:Name="Background"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{TemplateBinding CornerRadius}">
-                                    <ContentPresenter x:Name="ContentPresenter"
-                                              Content="{TemplateBinding Content}"
-                                              HorizontalAlignment="Center"
-                                              VerticalAlignment="Center"/>
-                                </Border>
-                            </Grid>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-            <Style x:Key="NavigationPanelStyle" TargetType="StackPanel">
-                <Setter Property="Background" Value="{ThemeResource SystemControlAcrylicElementBrush}"/>
-                <Setter Property="CornerRadius" Value="8"/>
-                <Setter Property="Padding" Value="12"/>
-                <Setter Property="Margin" Value="8,0,8,16"/>
-            </Style>
             <local:SdrExposureFormatter x:Key="SdrExposureFormatter"/>
+            <Style x:Key="SectionTitle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Foreground" Value="#FFB6BDC9"/>
+                <Setter Property="Margin" Value="0,20,0,10"/>
+            </Style>
+            <Style x:Key="InfoLine" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Foreground" Value="#FFD2D7E0"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
+                <Setter Property="Margin" Value="0,3,0,3"/>
+            </Style>
         </Grid.Resources>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto"/> 
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
-            <RowDefinition Height="1*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="1*"/>
+            <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <!-- Image renderer -->
-        <SwapChainPanel x:Name="swapChainPanel" Grid.Row="0" Grid.RowSpan="3" Grid.Column="1"/>
-        <!-- UI -->
-        <!-- <Rectangle Grid.Row="0" Grid.RowSpan="3" Grid.Column="0" Fill="{StaticResource SystemControlAcrylicElementBrush}" /> -->
-        <StackPanel x:Name="ControlsPanel" 
-                    Grid.Row="0" Grid.Column="0" Grid.RowSpan="3"
-                    MinWidth="200"
-                    Background="{ThemeResource SystemControlAcrylicElementBrush}">
-
-            <!-- 导航面板 - 固定在控制面板顶部 -->
-            <StackPanel Orientation="Vertical" 
-                        HorizontalAlignment="Stretch"
-                        VerticalAlignment="Top"
-                        Style="{StaticResource NavigationPanelStyle}">
-                <TextBlock Text="Navigation" 
-                           Style="{StaticResource SectionTitle}"
-                           Margin="0,0,0,8"/>
-
-                <StackPanel Orientation="Horizontal" 
-                            HorizontalAlignment="Center"
-                            Margin="0,0,0,8">
-                    <Button x:Name="PrevImageButton" 
-                            Content="&lt; Prev" 
-                            Click="PrevImageButton_Click"
-                            FontSize="16"
-                            IsEnabled="False"
-                            ToolTipService.ToolTip="Previous image (Left Arrow)"
-                            Style="{StaticResource NavigationButtonStyle}"
-                            Width="100"/>
-
-                    <Button x:Name="NextImageButton" 
-                            Content="Next &gt;" 
-                            Click="NextImageButton_Click"
-                            FontSize="16"
-                            Margin="16,0,0,0"
-                            IsEnabled="False"
-                            ToolTipService.ToolTip="Next image (Right Arrow)"
-                            Style="{StaticResource NavigationButtonStyle}"
-                            Width="100"/>
+        <Border x:Name="TopToolbar" Grid.Row="0" Background="#1A1C22" BorderBrush="#30343D" BorderThickness="0,0,0,1" Padding="14,8">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="HDR VIEWER" FontWeight="Bold" Foreground="#E8ECF4" VerticalAlignment="Center" Margin="2,0,14,0"/>
+                    <Button x:Name="OpenButton" Content="打开" Click="OpenImageButton_Click"/>
+                    <Button Content="打开文件夹" Click="OpenFolderButton_Click"/>
+                    <Button x:Name="PrevImageButton" Content="‹" FontSize="19" ToolTipService.ToolTip="上一张 (←)" Click="PrevImageButton_Click" IsEnabled="False"/>
+                    <Button x:Name="NextImageButton" Content="›" FontSize="19" ToolTipService.ToolTip="下一张 (→)" Click="NextImageButton_Click" IsEnabled="False"/>
+                    <Button x:Name="MotionButton" Content="▶  动态照片" Click="MotionButton_Click" Visibility="Collapsed"/>
+                    <Button x:Name="ExternalVideoButton" Content="选择外部应用播放" Click="ExternalVideoButton_Click" Visibility="Collapsed"/>
+                    <Button x:Name="ExportImageButton" Content="导出" Click="ExportImageButton_Click" IsEnabled="False"/>
                 </StackPanel>
-
-                <TextBlock Style="{StaticResource InfoLine}" 
-                           HorizontalAlignment="Center"
-                           Text="Use arrow keys or buttons to navigate"/>
-            </StackPanel>
-            <Button x:Name="OpenButton" Click="OpenImageButton_Click">Open image</Button>
-            <Button x:Name="ExportImageButton" Click="ExportImageButton_Click" IsEnabled="False">Export image</Button>
-            <StackPanel x:Name="RenderEffectPanel">
-                <TextBlock>Render Effect:</TextBlock>
-                <ComboBox x:Name="RenderEffectCombo" ItemsSource="{x:Bind ViewModel.RenderEffects}" SelectionChanged="RenderEffectCombo_Changed" IsEnabled="False" HorizontalAlignment="Stretch">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="dxr:EffectOption">
-                            <TextBlock Text="{x:Bind Description}"/>
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-            </StackPanel>
-            <StackPanel x:Name="ExposureAdjustPanel">
-                <TextBlock>Adjust exposure:</TextBlock>
-                <Slider
-                    x:Name="ExposureAdjustSlider"
-                    ThumbToolTipValueConverter="{StaticResource SdrExposureFormatter}"
-                    Minimum="-4"
-                    Maximum="4"
-                    StepFrequency="0.1"
-                    TickPlacement="BottomRight"
-                    TickFrequency="1"
-                    SnapsTo="StepValues"
-                    Value="0.0"
-                    ValueChanged="ExposureAdjustSlider_Changed"
-                    IsEnabled="False"/>
-            </StackPanel>
-            <MenuFlyoutSeparator />
-            <TextBlock Style="{StaticResource SectionTitle}">Image information</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageACKind">Kind:</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageHasProfile">Color profile:</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageBitDepth">Bit depth:</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageIsFloat">Floating point:</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageGainmapType">Gainmap type:</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageMaxCLL">Estimated MaxCLL (ref 203 nits):</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="ImageMedianCLL" Visibility="Collapsed">Estimated MedCLL:</TextBlock>
-            <MenuFlyoutSeparator />
-            <TextBlock Style="{StaticResource SectionTitle}">Display information</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="DisplayACState">Kind:</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}" x:Name="DisplayPeakLuminance">Peak luminance:</TextBlock>
-            <MenuFlyoutSeparator />
-            <TextBlock Style="{StaticResource SectionTitle}">Keyboard shortcuts</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}"><Bold>H:</Bold> Toggle UI</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}"><Bold>F, F11:</Bold> Toggle fullscreen</TextBlock>
-            <TextBlock Style="{StaticResource InfoLine}"><Bold>Esc:</Bold> Exit fullscreen</TextBlock>
-            <StackPanel x:Name="ExperimentalTools" >
-                <MenuFlyoutSeparator />
-                <TextBlock Style="{StaticResource SectionTitle}">Experimental tools</TextBlock>
-                <TextBlock Style="{StaticResource InfoLine}">Press CTRL+F1 to turn off</TextBlock>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Style="{StaticResource InfoLine}">Toggle gamut constraints:</TextBlock>
-                    <CheckBox x:Name="GamutMapCheckbox" Click="GamutMapCheckbox_Click"></CheckBox>
+                </ScrollViewer>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button Content="地图设置" Click="MapSettings_Click"/>
+                    <Button Content="信息" Click="ToggleDetails_Click"/>
+                    <Button Content="全屏" Click="FullscreenButton_Click"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Style="{StaticResource InfoLine}">Toggle display profile override (SDR-only):</TextBlock>
-                    <CheckBox x:Name="DispProfileOverride" Click="DispProfileOverride_Click"></CheckBox>
+            </Grid>
+        </Border>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid Grid.Column="0">
+              <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid x:Name="ImageViewport" Grid.Row="0" Background="#101115" SizeChanged="ImageViewport_SizeChanged">
+                <SwapChainPanel x:Name="swapChainPanel"/>
+                <Grid x:Name="MotionFrame" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False">
+                    <MediaPlayerElement x:Name="MotionPlayer" AreTransportControlsEnabled="False" AutoPlay="False" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5">
+                        <MediaPlayerElement.RenderTransform><ScaleTransform x:Name="MotionScale" ScaleX="1.1" ScaleY="1.1"/></MediaPlayerElement.RenderTransform>
+                    </MediaPlayerElement>
+                </Grid>
+                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="20" Background="#B321232B" CornerRadius="6" Padding="10,6" IsHitTestVisible="False">
+                    <TextBlock x:Name="ImageCaption" Text="打开或拖入照片" FontSize="12" Foreground="#FFE4E7ED" TextTrimming="CharacterEllipsis" MaxWidth="450"/>
+                </Border>
+              </Grid>
+              <Border Grid.Row="1" x:Name="FilmstripPanel" Background="#191B20" BorderBrush="#30343D" BorderThickness="0,1,0,0" Padding="10,6" Visibility="Collapsed">
+                <ListView x:Name="Filmstrip" Height="82" SelectionMode="Single" SelectionChanged="Filmstrip_SelectionChanged" ContainerContentChanging="Filmstrip_ContainerContentChanging"
+                          ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                  <ListView.ItemsPanel><ItemsPanelTemplate><ItemsStackPanel Orientation="Horizontal" CacheLength="1"/></ItemsPanelTemplate></ListView.ItemsPanel>
+                  <ListView.ItemTemplate><DataTemplate><Grid Width="80" Height="62" Margin="2"><Image x:Name="PreviewThumbnail" Stretch="UniformToFill"/><Border BorderBrush="#44FFFFFF" BorderThickness="1"/></Grid></DataTemplate></ListView.ItemTemplate>
+                </ListView>
+              </Border>
+            </Grid>
+            <ScrollViewer x:Name="ControlsPanel" Grid.Column="1" Width="320" Background="#1A1C22" VerticalScrollBarVisibility="Auto">
+                <StackPanel Padding="20,8,20,24">
+                    <TextBlock Text="照片信息" FontSize="19" FontWeight="SemiBold" Margin="0,8,0,0"/>
+                    <TextBlock x:Name="DetailsStatus" Text="选择照片查看详细信息" Style="{StaticResource InfoLine}"/>
+                    <TextBlock Text="拍摄信息" Style="{StaticResource SectionTitle}"/>
+                    <Border Background="#24272F" CornerRadius="8" Padding="10">
+                        <StackPanel x:Name="ExifFields" Spacing="5"/>
+                    </Border>
+                    <TextBlock x:Name="LocationText" Style="{StaticResource InfoLine}" Foreground="#FF90BBFF"/>
+                    <Grid Margin="0,20,0,8">
+                        <TextBlock Text="直方图" FontSize="13" FontWeight="SemiBold" Foreground="#FFB6BDC9"/>
+                        <TextBlock x:Name="HistogramKind" HorizontalAlignment="Right" FontSize="11" Foreground="#FF90BBFF"/>
+                    </Grid>
+                    <Border Background="#101217" CornerRadius="7" Padding="8">
+                        <Canvas x:Name="HistogramCanvas" Height="120" SizeChanged="HistogramCanvas_SizeChanged"/>
+                    </Border>
+                    <Grid Margin="0,5,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="SDR" FontSize="10" Foreground="#8E98A7"/>
+                        <TextBlock Text="参考白" Grid.Column="1" HorizontalAlignment="Center" FontSize="10" Foreground="#8E98A7"/>
+                        <TextBlock x:Name="HistogramCaption" Text="HDR +4 EV" Grid.Column="2" HorizontalAlignment="Right" FontSize="10" Foreground="#8E98A7"/>
+                    </Grid>
+                    <TextBlock Text="图像" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock x:Name="ImageACKind" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageTransfer" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageHasProfile" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageBitDepth" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageIsFloat" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageGainmapType" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageMaxCLL" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="ImageMedianCLL" Style="{StaticResource InfoLine}" Visibility="Collapsed"/>
+                    <TextBlock Text="显示" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock x:Name="DisplayACState" Style="{StaticResource InfoLine}"/>
+                    <TextBlock x:Name="DisplayPeakLuminance" Style="{StaticResource InfoLine}"/>
+                    <StackPanel x:Name="RenderEffectPanel">
+                        <TextBlock Text="渲染效果" Style="{StaticResource SectionTitle}"/>
+                        <ComboBox x:Name="RenderEffectCombo" ItemsSource="{x:Bind ViewModel.RenderEffects}" SelectionChanged="RenderEffectCombo_Changed" IsEnabled="False" HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate><DataTemplate x:DataType="dxr:EffectOption"><TextBlock Text="{x:Bind Description}"/></DataTemplate></ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel x:Name="ExposureAdjustPanel">
+                        <TextBlock Text="曝光调整" Style="{StaticResource SectionTitle}"/>
+                        <Slider x:Name="ExposureAdjustSlider" ThumbToolTipValueConverter="{StaticResource SdrExposureFormatter}" Minimum="-4" Maximum="4" StepFrequency="0.1" Value="0" ValueChanged="ExposureAdjustSlider_Changed" IsEnabled="False"/>
+                    </StackPanel>
+                    <StackPanel x:Name="ExperimentalTools">
+                        <TextBlock Text="高级工具 · Ctrl + F1" Style="{StaticResource SectionTitle}"/>
+                        <CheckBox x:Name="GamutMapCheckbox" Content="限制色域" Click="GamutMapCheckbox_Click"/>
+                        <CheckBox x:Name="DispProfileOverride" Content="覆盖显示器色彩配置" Click="DispProfileOverride_Click"/>
+                        <TextBlock Text="覆盖显示器峰值亮度" Style="{StaticResource InfoLine}"/>
+                        <Slider x:Name="DispMaxCLLOverrideSlider" Minimum="200" Maximum="1000" StepFrequency="25" Value="600" ValueChanged="DispMaxCLLOverrideSlider_ValueChanged" IsEnabled="False"/>
+                        <CheckBox x:Name="PixelColorCheckbox" Content="像素取色" Click="PixelColorCheckbox_Click" IsEnabled="False"/>
+                        <TextBlock x:Name="PixelColor" Text="scRGB:" Style="{StaticResource InfoLine}"/>
+                    </StackPanel>
+                    <TextBlock Text="← / → 切换  ·  H 隐藏界面  ·  F 全屏" Style="{StaticResource InfoLine}" Foreground="#8E98A7" Margin="0,25,0,0"/>
                 </StackPanel>
-                <TextBlock>Override display MaxCLL:</TextBlock>
-                <Slider
-                    x:Name="DispMaxCLLOverrideSlider"
-                    Minimum="200"
-                    Maximum="1000"
-                    StepFrequency="25"
-                    TickPlacement="BottomRight"
-                    TickFrequency="100"
-                    SnapsTo="StepValues"
-                    Value="600"
-                    ValueChanged="DispMaxCLLOverrideSlider_ValueChanged"
-                    IsEnabled="False"/>
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Style="{StaticResource InfoLine}">Enable pixel color inspector:</TextBlock>
-                    <CheckBox x:Name="PixelColorCheckbox" Click="PixelColorCheckbox_Click"  IsEnabled="False"></CheckBox>
-                </StackPanel>
-                <TextBlock Style="{StaticResource InfoLine}" x:Name="PixelColor">scRGB color:</TextBlock>
-            </StackPanel>
-            <MenuFlyoutSeparator />
-            <TextBlock Style="{StaticResource SectionTitle}"><Hyperlink NavigateUri="https://13thsymphony.github.io/hdrimageviewer/">About this app</Hyperlink></TextBlock>
-        </StackPanel>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

@@ -10,19 +10,19 @@ namespace HDRImageViewerCS
 {
     static class UIStrings
     {
-        public const string LABEL_PEAKLUMINANCE        = "Peak luminance: ";
-        public const string LABEL_UNKNOWN              = "Unknown";
-        public const string LABEL_LUMINANCE_NITS       = " nits"; // Leading space is intentional.
-        public const string LABEL_ACKIND               = "Kind: ";
-        public const string LABEL_COLORPROFILE         = "Color profile: ";
-        public const string LABEL_YES                  = "Yes";
-        public const string LABEL_NO                   = "No";
-        public const string LABEL_BITDEPTH             = "Bits per channel: ";
-        public const string LABEL_FLOAT                = "Floating point: ";
-        public const string LABEL_GAINMAPTYPE          = "Gainmap type: ";
-        public const string LABEL_MAXCLL               = "Estimated MaxCLL (ref 203 nits): ";
-        public const string LABEL_NA                   = "N/A";
-        public const string LABEL_MEDCLL               = "Estimated MedianCLL: ";
+        public const string LABEL_PEAKLUMINANCE        = "峰值亮度: ";
+        public const string LABEL_UNKNOWN              = "未知";
+        public const string LABEL_LUMINANCE_NITS       = " nits";
+        public const string LABEL_ACKIND               = "色彩类型: ";
+        public const string LABEL_COLORPROFILE         = "内嵌颜色配置: ";
+        public const string LABEL_YES                  = "是";
+        public const string LABEL_NO                   = "否";
+        public const string LABEL_BITDEPTH             = "每通道位深: ";
+        public const string LABEL_FLOAT                = "内部浮点处理: ";
+        public const string LABEL_GAINMAPTYPE          = "增益图: ";
+        public const string LABEL_MAXCLL               = "估计峰值亮度: ";
+        public const string LABEL_NA                   = "不可用";
+        public const string LABEL_MEDCLL               = "估计中位亮度: ";
         public const string LABEL_GAMUTMAP             = "Constrain image gamut: ";
         public const string LABEL_PROFILEOVERRIDE      = "Override display colorimetry: ";
 
@@ -35,8 +35,12 @@ namespace HDRImageViewerCS
         {
             ".jxr",
             ".jpg",
+            ".jpeg",
             ".png",
+            ".bmp",
+            ".gif",
             ".tif",
+            ".tiff",
             ".hdr",
             ".exr",
             ".dds"
@@ -45,7 +49,12 @@ namespace HDRImageViewerCS
         public static string[] FILEFORMATS_OPEN_19H1 =
         {
             ".heic",
-            ".avif"
+            ".heif",
+            ".avif",
+            ".mp4",
+            ".mov",
+            ".mkv",
+            ".m4v"
         };
 
         public static Dictionary<string, IList<string>> FILEFORMATS_SAVE = new Dictionary<string, IList<string>>()

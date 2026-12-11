@@ -11,6 +11,7 @@
         <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" />
     </Dependencies>
 	<Capabilities>
+		<Capability Name="internetClient" />
 		<uap:Capability Name="picturesLibrary" />
 		<uap:Capability Name="removableStorage" />
 		<rescap:Capability Name="broadFileSystemAccess" />
@@ -31,6 +32,17 @@
             </uap:VisualElements>
             <Extensions>
                 <uap:Extension Category="windows.fileTypeAssociation">
+                    <uap:FileTypeAssociation Name="videos">
+                        <uap:DisplayName>Video</uap:DisplayName>
+                        <uap:SupportedFileTypes>
+                            <uap:FileType ContentType="video/mp4">.mp4</uap:FileType>
+                            <uap:FileType ContentType="video/quicktime">.mov</uap:FileType>
+                            <uap:FileType ContentType="video/x-matroska">.mkv</uap:FileType>
+                            <uap:FileType ContentType="video/mp4">.m4v</uap:FileType>
+                        </uap:SupportedFileTypes>
+                    </uap:FileTypeAssociation>
+                </uap:Extension>
+                <uap:Extension Category="windows.fileTypeAssociation">
                     <uap:FileTypeAssociation Name=".jxr">
                         <uap:DisplayName>JPEG XR image</uap:DisplayName>
                         <uap:SupportedFileTypes>
@@ -43,6 +55,7 @@
                         <uap:DisplayName>JPEG image</uap:DisplayName>
                         <uap:SupportedFileTypes>
                             <uap:FileType ContentType="image/jpg">.jpg</uap:FileType>
+                            <uap:FileType ContentType="image/jpeg">.jpeg</uap:FileType>
                         </uap:SupportedFileTypes>
                     </uap:FileTypeAssociation>
                 </uap:Extension>
@@ -51,6 +64,7 @@
                         <uap:DisplayName>TIFF image</uap:DisplayName>
                         <uap:SupportedFileTypes>
                             <uap:FileType ContentType="image/tif">.tif</uap:FileType>
+                            <uap:FileType ContentType="image/tiff">.tiff</uap:FileType>
                         </uap:SupportedFileTypes>
                     </uap:FileTypeAssociation>
                 </uap:Extension>
@@ -90,6 +104,7 @@
                     <uap:FileTypeAssociation Name=".heic">
                         <uap:SupportedFileTypes>
                             <uap:FileType ContentType="image/heic">.heic</uap:FileType>
+                            <uap:FileType ContentType="image/heif">.heif</uap:FileType>
                         </uap:SupportedFileTypes>
                         <uap:DisplayName>HEIC image</uap:DisplayName>
                     </uap:FileTypeAssociation>

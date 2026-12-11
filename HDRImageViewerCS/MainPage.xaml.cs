@@ -1,6 +1,8 @@
 ﻿using DXRenderer;
+using FFmpegInteropX;
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -9,6 +11,7 @@ using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation.Collections;
 using Windows.Foundation.Metadata;
 using Windows.Graphics.Display;
+using Windows.Media.Playback;
 using Windows.Storage;
 using Windows.Storage.AccessCache;
 using Windows.Storage.Pickers;
@@ -22,6 +25,14 @@ using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Navigation;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Animation;
+using Windows.UI.Xaml.Shapes;
+using Windows.UI;
+using Windows.Foundation;
+using Windows.Storage.Streams;
+using Windows.Storage.FileProperties;
+using Windows.UI.Xaml.Media.Imaging;
 
 namespace HDRImageViewerCS
 {
@@ -37,7 +48,7 @@ namespace HDRImageViewerCS
         public DXRenderer.CustomSdrColorSpace customColorSpace;
         public bool hasForcedEffect;
         public DXRenderer.RenderEffectKind forcedEffect;
-        public string initialFileToken; // StorageItemAccessList token
+        public StorageFile initialFile;
         public ErrorDialogType errorType; // If this is not DefaultValue, triggers the error dialog.
         public string errorFilename; // Only use this if ErrorDialogType is InvalidFile.
         public string rawCommandLine;
@@ -69,11 +80,45 @@ namespace HDRImageViewerCS
 
         ToolTip tooltip;
         RenderOptionsViewModel viewModel;
+        private StorageFile currentPhoto;
+        private MotionPhoto currentMotion;
+        private StorageFile motionTempFile;
+        private IRandomAccessStream motionStream;
+        private IRandomAccessStream currentImageStream;
+        private FFmpegMediaSource motionSource;
+        private int photoGeneration;
+        private int motionGeneration;
+        private float[] histogram;
+        private bool updatingFilmstrip;
+        private bool uiHidden;
+        private List<FilmstripItem> filmstripItems = new List<FilmstripItem>();
+        private StorageFile pendingActivatedFile;
+        private bool processingActivation;
+
+        private sealed class FilmstripItem
+        {
+            public StorageFile File { get; set; }
+        }
         public RenderOptionsViewModel ViewModel { get { return viewModel; } }
 
         public DXViewerPage()
         {
+#if VIEWER_SMOKE
+            System.IO.File.AppendAllText(System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-stages.txt"), "Page constructor before XAML\n");
+#endif
             this.InitializeComponent();
+#if VIEWER_SMOKE
+            System.IO.File.AppendAllText(System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-stages.txt"), "Page constructor after XAML\n");
+#endif
+            ExperimentalTools.Visibility = Visibility.Collapsed;
+            MotionPlayer.SetMediaPlayer(new MediaPlayer());
+#if VIEWER_SMOKE
+            System.IO.File.AppendAllText(System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-stages.txt"), "MediaPlayer created\n");
+#endif
+            MotionPlayer.MediaPlayer.MediaEnded += MotionPlayer_MediaEnded;
+            MotionPlayer.MediaPlayer.MediaFailed += MotionPlayer_MediaFailed;
+            MotionPlayer.MediaPlayer.MediaOpened += MotionPlayer_MediaOpened;
+            Filmstrip.ItemsSource = filmstripItems;
 
             // Suppress the tooltip created by keyboard accelerators.
             tooltip = new ToolTip();
@@ -124,6 +169,9 @@ namespace HDRImageViewerCS
 
             // At this point we have access to the device and can create the device-dependent resources.
             renderer = new HDRImageViewerRenderer(swapChainPanel);
+#if VIEWER_SMOKE
+            System.IO.File.AppendAllText(System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-stages.txt"), "Renderer created\n");
+#endif
 
             UpdateDisplayACState(acInfo);
         }
@@ -146,9 +194,22 @@ namespace HDRImageViewerCS
         {
             base.OnNavigatedTo(e);
 
-            if (e.Parameter.GetType() == typeof(DXViewerLaunchArgs))
-            {
-                var args = (DXViewerLaunchArgs)e.Parameter;
+            if (e.Parameter is DXViewerLaunchArgs args)
+                await HandleActivationAsync(args);
+        }
+
+        internal async Task HandleActivationAsync(DXViewerLaunchArgs args)
+        {
+
+#if VIEWER_SMOKE
+                if (args.rawCommandLine == "--viewer-smoke")
+                {
+                    System.IO.File.AppendAllText(System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-stages.txt"), "OnNavigatedTo\n");
+                    commandLine = args.rawCommandLine;
+                    await RunViewerSmokeAsync();
+                    return;
+                }
+#endif
 
                 commandLine = args.rawCommandLine;
 
@@ -176,10 +237,26 @@ namespace HDRImageViewerCS
                     SetUIFullscreen(true);
                 }
 
-                if (args.initialFileToken != null)
+                if (args.initialFile != null)
                 {
-                    var file = await StorageApplicationPermissions.FutureAccessList.GetFileAsync(args.initialFileToken);
-                    await LoadImageAsync(file);
+                    pendingActivatedFile = args.initialFile;
+                    if (processingActivation) return;
+                    processingActivation = true;
+                    try
+                    {
+                        while (pendingActivatedFile != null)
+                        {
+                            while (_isLoadingImage) await Task.Delay(30);
+                            var file = pendingActivatedFile;
+                            pendingActivatedFile = null;
+                            await LoadImageAsync(file);
+#if VIEWER_SMOKE
+                            if (file.Name == "metadata-exif.jpg" && isImageValid && currentPhoto?.Path == file.Path)
+                                System.IO.File.WriteAllText(System.IO.Path.Combine(ApplicationData.Current.LocalFolder.Path, "viewer-activation.txt"), "PASS");
+#endif
+                        }
+                    }
+                    finally { processingActivation = false; }
                 }
 
                 // Startup effect needs to be set after the image is loaded in UpdateDefaultRenderOptions.
@@ -199,7 +276,6 @@ namespace HDRImageViewerCS
 
                     await error.ShowAsync();
                 }
-            }
         }
 
         private void UpdateDisplayACState(AdvancedColorInfo newAcInfo)
@@ -265,7 +341,7 @@ namespace HDRImageViewerCS
 
                 case AdvancedColorKind.HighDynamicRange:
                     // HDR images need to be tonemapped regardless of display kind.
-                    RenderEffectCombo.SelectedIndex = 0; // See RenderOptions.h for which value this indicates.
+                    RenderEffectCombo.SelectedIndex = 1; // Adapt highlights to the actual display.
 
                     ExposureAdjustPanel.Visibility = Visibility.Visible;
                     break;
@@ -313,15 +389,6 @@ namespace HDRImageViewerCS
 
                 var dispcll = enableExperimentalTools ? (float)DispMaxCLLOverrideSlider.Value : 0.0f;
 
-                if(dispInfo.CurrentAdvancedColorKind == AdvancedColorKind.HighDynamicRange)
-                {
-                    dispcll = 1000;
-                } else
-                {
-                    dispcll = dispInfo.MaxLuminanceInNits;
-                }
-
-
                     renderer.SetRenderOptions(
                         tm.Kind,
                         (float)SdrExposureFormatter.SliderToExposure(ExposureAdjustSlider.Value),
@@ -338,7 +405,8 @@ namespace HDRImageViewerCS
         {
             renderer.SetLogicalSize(e.NewSize);
             renderer.CreateWindowSizeDependentResources();
-            renderer.Draw();
+            if (stillZoomActive) renderer.SetMotionZoom(motionZoomFactor);
+            else renderer.Draw();
         }
 
         private void OnCompositionScaleChanged(SwapChainPanel sender, object args)
@@ -403,14 +471,7 @@ namespace HDRImageViewerCS
         {
             if (WorkaroundShouldIgnoreAccelerator()) return;
 
-            if (Windows.UI.Xaml.Visibility.Collapsed == ControlsPanel.Visibility)
-            {
-                SetUIHidden(false);
-            }
-            else
-            {
-                SetUIHidden(true);
-            }
+            SetUIHidden(!uiHidden);
         }
 
         private void ToggleFullscreenInvoked(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -513,7 +574,8 @@ namespace HDRImageViewerCS
         // Allowed image extensions (lowercase)
         private static readonly HashSet<string> _allowedImageExtensions = new HashSet<string>
 {
-    ".jpg", ".jpeg", ".heic", ".heif"
+    ".jpg", ".jpeg", ".heic", ".heif", ".avif", ".png", ".bmp", ".gif", ".tif", ".tiff", ".jxr", ".hdr", ".exr", ".dds",
+    ".mp4", ".mov", ".mkv", ".m4v"
 };
 
         // Helper: search from startIndex in direction (+1 or -1) for the first allowed image index; return -1 if not found
@@ -661,7 +723,7 @@ namespace HDRImageViewerCS
             }
         }
 
-        private async Task LoadImageListAsync(StorageFile imageFile)
+        private async Task LoadImageListAsync(StorageFile imageFile, int generation)
         {
             _isLoadingFileList = true;
             UpdateNavigationButtonsState();
@@ -670,11 +732,17 @@ namespace HDRImageViewerCS
             {
                 // 获取当前图片所在的文件夹
                 StorageFolder newFolder = await imageFile.GetParentAsync();
+                if (generation != photoGeneration) return;
                 if (newFolder == null)
                 {
                     _currentFolder = null;
                     _fileList = new List<StorageFile> { imageFile };
                     _currentIndex = 0;
+                    updatingFilmstrip = true;
+                    filmstripItems = new List<FilmstripItem>();
+                    Filmstrip.ItemsSource = filmstripItems;
+                    updatingFilmstrip = false;
+                    FilmstripPanel.Visibility = Visibility.Collapsed;
                     Debug.WriteLine("GetParentAsync returned null; using single-file list.");
                     return;
                 }
@@ -685,29 +753,31 @@ namespace HDRImageViewerCS
 
                 if (folderChanged)
                 {
-                    // 将文件夹添加到 FutureAccessList 以获取持久访问权限
-                    string token = StorageApplicationPermissions.FutureAccessList.Add(newFolder);
-
                     // 获取文件夹中的所有文件
                     var files = await newFolder.GetFilesAsync();
-
-                    // 过滤出支持的图片类型
-                    var imageExtensions = new[]
-                    {
-                ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff",
-                ".webp", ".heic", ".jxr", ".hdr", ".exr"
-            };
+                    if (generation != photoGeneration) return;
 
                     _fileList = files
+                        .Where(f => _allowedImageExtensions.Contains(f.FileType.ToLowerInvariant()))
                         .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
                         .ToList();
 
                     _currentFolder = newFolder;
+                    updatingFilmstrip = true;
+                    filmstripItems = _fileList.Select(file => new FilmstripItem { File = file }).ToList();
+                    Filmstrip.ItemsSource = filmstripItems;
+                    updatingFilmstrip = false;
+                    FilmstripPanel.Visibility = _fileList.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                     Debug.WriteLine($"已加载新目录: {newFolder.Name}, 文件数量: {_fileList.Count}");
                 }
 
                 // 更新当前索引
                 _currentIndex = _fileList.FindIndex(f => f.Path.Equals(imageFile.Path, StringComparison.OrdinalIgnoreCase));
+                updatingFilmstrip = true;
+                Filmstrip.SelectedIndex = _currentIndex;
+                if (_currentIndex >= 0) Filmstrip.ScrollIntoView(filmstripItems[_currentIndex]);
+                updatingFilmstrip = false;
+                if (_currentIndex >= 0) _ = PrefetchThumbnailsAsync(_currentIndex, generation);
 
                 if (_currentIndex < 0 && _fileList.Count > 0)
                 {
@@ -719,18 +789,27 @@ namespace HDRImageViewerCS
                     Debug.WriteLine($"当前索引: {_currentIndex}, 文件: {imageFile.Name}");
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 Debug.WriteLine($"LoadImageListAsync 错误: 没有权限");
+                if (generation != photoGeneration) return;
                 _currentFolder = null;
-                _fileList = new List<StorageFile>();
-                _currentIndex = -1;
+                _fileList = new List<StorageFile> { imageFile };
+                _currentIndex = 0;
+                updatingFilmstrip = true;
+                filmstripItems = new List<FilmstripItem>();
+                Filmstrip.ItemsSource = filmstripItems;
+                updatingFilmstrip = false;
+                FilmstripPanel.Visibility = Visibility.Collapsed;
             }
             finally
             {
                 // 无论成功或失败，都更新加载状态
-                _isLoadingFileList = false;
-                UpdateNavigationButtonsState();
+                if (generation == photoGeneration)
+                {
+                    _isLoadingFileList = false;
+                    UpdateNavigationButtonsState();
+                }
             }
         }
 
@@ -742,9 +821,28 @@ namespace HDRImageViewerCS
             {
                 return;
             }
-            //LoadImageListAsync
-            LoadImageListAsync(imageFile);
+            if (_isLoadingImage) return;
+            _isLoadingImage = true;
+            Filmstrip.IsEnabled = false;
+            int generation = ++photoGeneration;
+            try
+            {
+            StopMotion();
+            currentImageStream?.Dispose();
+            currentImageStream = null;
+            currentPhoto = imageFile;
+            currentMotion = null;
+            MotionButton.Visibility = Visibility.Collapsed;
+            ExternalVideoButton.Visibility = Visibility.Collapsed;
+            histogram = null;
+            HistogramCanvas.Children.Clear();
+            HistogramKind.Text = "";
+            HistogramCaption.Text = "HDR +4 EV";
+            ExifFields.Children.Clear();
+            LocationText.Text = "";
+            DetailsStatus.Text = "正在读取照片信息…";
             filename = imageFile.Name;
+            ImageCaption.Text = imageFile.Name;
 
             isImageValid = false;
             ExposureAdjustSlider.IsEnabled = false;
@@ -755,6 +853,14 @@ namespace HDRImageViewerCS
             bool useDirectXTex = false;
 
             var type = imageFile.FileType.ToLowerInvariant();
+            if (VideoExtensions.Contains(type))
+            {
+                await LoadVideoAsync(imageFile, generation);
+                _isLoadingImage = false;
+                _ = LoadImageListAsync(imageFile, generation);
+                UpdateNavigationButtonsState();
+                return;
+            }
             if (type == ".hdr" ||
                 type == ".exr" ||
                 type == ".dds")
@@ -767,112 +873,76 @@ namespace HDRImageViewerCS
             if (useDirectXTex)
             {
                 // For formats that are loaded by DirectXTex, we must use a file path from the temporary folder.
-                imageFile = await imageFile.CopyAsync(
+                var temporaryImage = await imageFile.CopyAsync(
                         ApplicationData.Current.TemporaryFolder,
                         imageFile.Name,
                         NameCollisionOption.ReplaceExisting);
 
-                info = renderer.LoadImageFromDirectXTex(imageFile.Path, type, loaderOptions);
+                info = renderer.LoadImageFromDirectXTex(temporaryImage.Path, type, loaderOptions);
             }
             else
             {
-                info = renderer.LoadImageFromWic(await imageFile.OpenAsync(FileAccessMode.Read), loaderOptions);
+                currentImageStream = await imageFile.OpenAsync(FileAccessMode.Read);
+                info = type == ".heic" || type == ".heif" || type == ".avif"
+                    ? renderer.LoadImageFromHeif(currentImageStream, loaderOptions)
+                    : renderer.LoadImageFromWic(currentImageStream, loaderOptions);
             }
 
             if (info.isValid == false)
             {
-                if (_currentIndex >= 0 && _currentIndex < _fileList.Count)
-                {
-                    _fileList.RemoveAt(_currentIndex);
-                    Debug.WriteLine($"已移除无效文件: {imageFile.Name}");
-                }
-
-                // 尝试加载下一个可用文件
-                if (_fileList.Count > 0)
-                {
-                    // 确保索引在合法范围内
-                    int newIndex = Math.Min(_currentIndex, _fileList.Count - 1);
-
-                    // 直接使用 StorageFile 对象
-                    StorageFile nextFile = _fileList[newIndex];
-                    await LoadImageAsync(nextFile);
-                }
-                else
-                {
-                    // 没有有效文件，重置状态
-                    _currentFolder = null;
-                    _fileList = new List<StorageFile>();
-                    _currentIndex = -1;
-                    SetWindowTitle("没有可用的图片");
-
-                    // 更新导航按钮状态
-                    UpdateNavigationButtonsState();
-                }
+                _isLoadingImage = false;
+                DetailsStatus.Text = "无法解码此照片";
+                _ = LoadImageListAsync(imageFile, generation);
 
                 // Exit before any of the current image state is modified.
-                ErrorContentDialog dialog;
+                var dialog = new ErrorContentDialog(ErrorDialogType.InvalidFile, imageFile.Name);
 
-                if (type == ".heic" && info.isHeif == true)
-                {
-                    dialog = new ErrorContentDialog(ErrorDialogType.NeedHevc, imageFile.Name);
-                }
-                else if (type == ".avif" && info.isHeif == true)
-                {
-                    dialog = new ErrorContentDialog(ErrorDialogType.NeedAv1, imageFile.Name);
-                }
-                else
-                {
-                    dialog = new ErrorContentDialog(ErrorDialogType.InvalidFile, imageFile.Name);
-                }
-
+#if VIEWER_SMOKE
+                if (commandLine != "--viewer-smoke")
+#endif
                 await dialog.ShowAsync();
 
                 return;
             }
 
             imageInfo = info;
+            ImageTransfer.Text = "传递函数: " + (info.sourceTransfer == 16 ? "PQ / ST 2084" : info.sourceTransfer == 18 ? "HLG / BT.2100" : "自动 / 颜色配置文件");
 
             renderer.CreateImageDependentResources();
-            imageCLL = renderer.FitImageToWindow(true); // On first load of image, need to generate HDR metadata.
+            imageCLL.maxNits = imageCLL.medianNits = imageCLL.maxNits255 = -1;
+            renderer.FitImageToWindow(false); // Show the image before doing optional analysis.
 
             SetWindowTitle(imageFile.Name);
             ImageACKind.Text = UIStrings.LABEL_ACKIND + UIStrings.ConvertACKindToString(imageInfo.imageKind);
             ImageHasProfile.Text = UIStrings.LABEL_COLORPROFILE + (imageInfo.countColorProfiles > 0 ? UIStrings.LABEL_YES : UIStrings.LABEL_NO);
             ImageBitDepth.Text = UIStrings.LABEL_BITDEPTH + imageInfo.bitsPerChannel;
             ImageIsFloat.Text = UIStrings.LABEL_FLOAT + (imageInfo.isFloat ? UIStrings.LABEL_YES : UIStrings.LABEL_NO);
-            int gainmapType = 0;
             string gainmapLabel = "None";
             if (imageInfo.hasCuvaHdrGainMap)
             {
-                gainmapType = 1;
                 gainmapLabel = "Huawei HDR";
             }
             else if (imageInfo.hasHuaweiIsoJpegHdrGainMap)
             {
-                gainmapType = 2;
                 gainmapLabel = "Huawei ISO";
             }
             else if (imageInfo.hasIsoJpegHdrGainMap)
             {
-                gainmapType = 3;
                 gainmapLabel = "ISO";
             }
             else if (imageInfo.hasIsoHeicHdrGainMap)
             {
-                gainmapType = 5;
                 gainmapLabel = "ISO HEIC";
             }
             else if (imageInfo.hasAppleHeicHdrGainMap)
             {
-                gainmapType = 6;
                 gainmapLabel = "Apple HEIC";
             }
             else if (imageInfo.hasAppleHdrGainMap)
             {
-                gainmapType = 4;
                 gainmapLabel = "Apple HDR";
             }
-            ImageGainmapType.Text = UIStrings.LABEL_GAINMAPTYPE + gainmapType.ToString() + " (" + gainmapLabel + ")";
+            ImageGainmapType.Text = UIStrings.LABEL_GAINMAPTYPE + gainmapLabel;
 
             if (imageCLL.maxNits255 < 0.0f)
             {
@@ -911,6 +981,25 @@ namespace HDRImageViewerCS
 
             UpdateNavigationButtonsState();
             UpdateDefaultRenderOptions();
+            _isLoadingImage = false;
+            UpdateNavigationButtonsState();
+            UpdateMotionFrame();
+            _ = LoadImageListAsync(imageFile, generation);
+            _ = LoadPhotoDetailsAsync(imageFile, generation);
+            _ = DetectMotionAsync(imageFile, generation);
+            _ = AnalyzeImageAsync(generation);
+            }
+            catch (Exception ex)
+            {
+                DetailsStatus.Text = "打开失败: " + ex.Message;
+                _ = LoadImageListAsync(imageFile, generation);
+            }
+            finally
+            {
+                _isLoadingImage = false;
+                Filmstrip.IsEnabled = true;
+                UpdateNavigationButtonsState();
+            }
         }
 
         private async Task ExportImageAsync(StorageFile file)
@@ -952,6 +1041,9 @@ namespace HDRImageViewerCS
 
         private void SetUIHidden(bool value)
         {
+            uiHidden = value;
+            TopToolbar.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            FilmstripPanel.Visibility = !value && _fileList.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             if (value == false)
             {
                 ControlsPanel.Visibility = Visibility.Visible;
