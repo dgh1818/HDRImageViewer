@@ -139,6 +139,7 @@ publish/
 
 # NuGet Packages
 *.nupkg
+!libheif-vcpkg/vcpkg-export-20210528-221932.1.0.1.nupkg
 # The packages folder can be ignored because of Package Restore
 **/packages/*
 # except build/, which is used as an MSBuild target.
@@ -204,3 +205,9 @@ FakesAssemblies/
 # Custom ignores
 gallery.xml
 project.lock.json
+HDRImageViewerCS/BundleArtifacts/
+
+# Local build artifacts and environment
+_vcpkg/
+dist/
+NUL
