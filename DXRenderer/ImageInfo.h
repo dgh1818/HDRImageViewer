@@ -13,6 +13,8 @@ namespace DXRenderer
         bool                                            forceBT2100ColorSpace;
         bool                                            isValid;
         bool                                            isHeif;
+        // CICP transfer characteristic (16 = PQ, 18 = HLG; 0 = unspecified).
+        unsigned int                                    sourceTransfer;
         bool                                            hasAppleHdrGainMap;
         bool                                            hasIsoHeicHdrGainMap;
         bool                                            hasAppleHeicHdrGainMap;

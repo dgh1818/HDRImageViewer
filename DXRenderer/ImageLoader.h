@@ -95,6 +95,7 @@ namespace DXRenderer
         ImageLoaderState GetState() const { return m_state; };
 
         ImageInfo LoadImageFromWic(_In_ IStream* imageStream);
+        ImageInfo LoadImageFromHeif(_In_ IStream* imageStream);
         ImageInfo LoadImageFromDirectXTex(_In_ Platform::String^ filename, _In_ Platform::String^ extension);
 
         ID2D1TransformedImageSource* GetLoadedImage(float zoom, bool selectAppleHdrGainMap);
@@ -105,6 +106,7 @@ namespace DXRenderer
         ID2D1ColorContext* GetImageColorContext();
         ImageInfo GetImageInfo();
         IWICBitmapSource* GetWicSourceTest();
+        Platform::Array<float>^ GetHistogram();
 
         void CreateDeviceDependentResources();
         void ReleaseDeviceDependentResources();
@@ -162,6 +164,8 @@ namespace DXRenderer
         inline HRESULT HEIFHR(heif_error herr) { return herr.code == heif_error_code::heif_error_Ok ? S_OK : WINCODEC_ERR_GENERIC_ERROR; }
 
         void LoadImageFromWicInt(_In_ IStream* imageStream);
+        void LoadImageFromHeifInt(_In_ IStream* imageStream);
+        bool TryLoadPngHdr(_In_ IStream* imageStream, _In_ IWICBitmapFrameDecode* frame);
         void LoadImageFromDirectXTexInt(_In_ Platform::String^ filename, _In_ Platform::String^ extension);
         void LoadImageCommon(_In_ IWICBitmapSource* source);
         void CreateDeviceDependentResourcesInternal();
@@ -201,6 +205,9 @@ namespace DXRenderer
         ImageLoaderState                                        m_state;
         ImageInfo                                               m_imageInfo;
         ImageLoaderOptions                                      m_options;
+        bool                                                    m_nativeHeif = false;
+        bool                                                    m_nativeHeifLinear = false;
+        bool                                                    m_nativeHeifHighPrecision = false;
         D2D1_SIMPLE_COLOR_PROFILE                               m_customOrDerivedColorProfile;
 
         struct GainMapMetadata

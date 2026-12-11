@@ -272,6 +272,7 @@ void HDRImageViewerRenderer::SetRenderOptions(
 
 ImageInfo HDRImageViewerRenderer::LoadImageFromWic(_In_ IRandomAccessStream^ imageStream, ImageLoaderOptions options)
 {
+    m_imageCLL = { -1.0f, -1.0f, -1.0f, false };
     ComPtr<IStream> iStream;
     IFT(CreateStreamOverRandomAccessStream(imageStream, IID_PPV_ARGS(&iStream)));
 
@@ -280,8 +281,31 @@ ImageInfo HDRImageViewerRenderer::LoadImageFromWic(_In_ IRandomAccessStream^ ima
     return m_imageInfo;
 }
 
+ImageInfo HDRImageViewerRenderer::LoadImageFromHeif(_In_ IRandomAccessStream^ imageStream, ImageLoaderOptions options)
+{
+    m_imageCLL = { -1.0f, -1.0f, -1.0f, false };
+    ComPtr<IStream> stream;
+    IFT(CreateStreamOverRandomAccessStream(imageStream, IID_PPV_ARGS(&stream)));
+    m_imageLoader = std::make_unique<ImageLoader>(m_deviceResources, options);
+    m_imageInfo = m_imageLoader->LoadImageFromHeif(stream.Get());
+    return m_imageInfo;
+}
+
+Platform::Array<float>^ HDRImageViewerRenderer::GetHistogram()
+{
+    return m_imageLoader ? m_imageLoader->GetHistogram() : ref new Platform::Array<float>(0);
+}
+
+ImageCLL HDRImageViewerRenderer::AnalyzeImage()
+{
+    if (m_imageLoader && m_imageLoader->GetState() == ImageLoaderState::LoadingSucceeded)
+        ComputeHdrMetadata();
+    return m_imageCLL;
+}
+
 ImageInfo HDRImageViewerRenderer::LoadImageFromDirectXTex(String ^ filename, String ^ extension, ImageLoaderOptions options)
 {
+    m_imageCLL = { -1.0f, -1.0f, -1.0f, false };
     m_imageLoader = std::make_unique<ImageLoader>(m_deviceResources, options);
     m_imageInfo = m_imageLoader->LoadImageFromDirectXTex(filename, extension);
     return m_imageInfo;
@@ -811,6 +835,7 @@ ImageCLL HDRImageViewerRenderer::FitImageToWindow(bool computeMetadata)
     if (m_imageLoader != nullptr && panelSize.Width != 0 && panelSize.Height != 0 &&
         m_imageLoader->GetState() == ImageLoaderState::LoadingSucceeded)
     {
+        m_motionCropActive = false;
         // Set image to be letterboxed in the window, up to the max allowed scale factor.
         float letterboxZoom = min(
             panelSize.Width / m_imageInfo.pixelSize.Width,
@@ -840,6 +865,33 @@ ImageCLL HDRImageViewerRenderer::FitImageToWindow(bool computeMetadata)
     }
 
     return m_imageCLL;
+}
+
+// Zoom the rendered image, not the SwapChainPanel surface. A panel transform
+// moves the swap chain without reliably scaling its contents on all displays.
+// Keep the original fitted bounds as a crop so the still and video match.
+void HDRImageViewerRenderer::SetMotionZoom(float factor)
+{
+    const Size panelSize = m_deviceResources->GetLogicalSize();
+    if (!m_imageLoader || m_imageLoader->GetState() != ImageLoaderState::LoadingSucceeded ||
+        panelSize.Width <= 0 || panelSize.Height <= 0 ||
+        m_imageInfo.pixelSize.Width <= 0 || m_imageInfo.pixelSize.Height <= 0)
+        return;
+
+    const float fit = min(sc_MaxZoom, min(panelSize.Width / m_imageInfo.pixelSize.Width,
+                                          panelSize.Height / m_imageInfo.pixelSize.Height));
+    const float fittedWidth = m_imageInfo.pixelSize.Width * fit;
+    const float fittedHeight = m_imageInfo.pixelSize.Height * fit;
+    const float left = (panelSize.Width - fittedWidth) / 2.0f;
+    const float top = (panelSize.Height - fittedHeight) / 2.0f;
+    m_motionClip = D2D1::RectF(left, top, left + fittedWidth, top + fittedHeight);
+    factor = Clamp(factor, 1.0f, 1.25f);
+    m_motionCropActive = factor > 1.00001f;
+    m_zoom = fit * factor;
+    m_imageOffset = D2D1::Point2F((panelSize.Width - m_imageInfo.pixelSize.Width * m_zoom) / 2.0f,
+                                  (panelSize.Height - m_imageInfo.pixelSize.Height * m_zoom) / 2.0f);
+    UpdateImageTransformState();
+    Draw();
 }
 
 // Scale the (linear gamma) brightness/luminance of the image. This is typically used for two reasons:
@@ -1057,9 +1109,9 @@ void HDRImageViewerRenderer::ComputeHdrMetadata()
         IFT(hr);
     }
 
-    float *histogramData = new float[sc_histNumBins];
+    std::vector<float> histogramData(sc_histNumBins);
     IFT(m_histogramEffect->GetValue(D2D1_HISTOGRAM_PROP_HISTOGRAM_OUTPUT,
-            reinterpret_cast<BYTE*>(histogramData),
+            reinterpret_cast<BYTE*>(histogramData.data()),
             sc_histNumBins * sizeof(float)
             )
         );
@@ -1175,7 +1227,11 @@ void HDRImageViewerRenderer::Draw()
 
     if (m_loadedImage)
     {
+        if (m_motionCropActive)
+            d2dContext->PushAxisAlignedClip(m_motionClip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         d2dContext->DrawImage(m_finalOutput.Get(), m_imageOffset);
+        if (m_motionCropActive)
+            d2dContext->PopAxisAlignedClip();
 
         EmitHdrMetadata();
     }

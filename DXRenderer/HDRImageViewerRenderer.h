@@ -59,6 +59,7 @@ namespace DXRenderer
         // property of the image (and is independent of rendering), our implementation
         // can't compute it until this point.
         ImageCLL FitImageToWindow(bool computeMetadata);
+        void SetMotionZoom(float factor);
 
         void SetRenderOptions(
             RenderEffectKind effect,
@@ -69,6 +70,9 @@ namespace DXRenderer
             );
 
         ImageInfo LoadImageFromWic(_In_ Windows::Storage::Streams::IRandomAccessStream^ imageStream, ImageLoaderOptions options);
+        ImageInfo LoadImageFromHeif(_In_ Windows::Storage::Streams::IRandomAccessStream^ imageStream, ImageLoaderOptions options);
+        Platform::Array<float>^ GetHistogram();
+        ImageCLL AnalyzeImage();
         ImageInfo LoadImageFromDirectXTex(_In_ Platform::String^ filename, _In_ Platform::String^ extension, ImageLoaderOptions options);
         void      ExportImageToSdr(_In_ Windows::Storage::Streams::IRandomAccessStream^ outputStream, Platform::Guid wicFormat);
         void      ExportAsDdsTest(_In_ Windows::Storage::Streams::IRandomAccessStream^ outputStream);
@@ -133,6 +137,8 @@ namespace DXRenderer
         float                                                   m_zoom;
         float                                                   m_minZoom;
         D2D1_POINT_2F                                           m_imageOffset;
+        bool                                                    m_motionCropActive = false;
+        D2D1_RECT_F                                             m_motionClip = {};
         D2D1_POINT_2F                                           m_pointerPos;
         ImageCLL                                                m_imageCLL;
         float                                                   m_exposureAdjust;

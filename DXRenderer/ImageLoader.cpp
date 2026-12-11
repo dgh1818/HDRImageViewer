@@ -1,5 +1,7 @@
 #include "pch.h"
 #include "ImageLoader.h"
+#include "HdrTransfer.h"
+#include "GainMapMath.h"
 #include "Common\DirectXHelper.h"
 #include "DirectXTex.h"
 #include "DirectXTex\DirectXTexEXR.h"
@@ -882,6 +884,248 @@ static bool IsHeifHdrTransferFromStream(IStream* imageStream)
     return isHdrTransfer;
 }
 
+// Decode HEIF ourselves so loading the primary image does not depend on a
+// separately installed Windows HEIF/HEVC codec. PQ and HLG are converted to
+// linear scRGB before they enter the existing floating-point render pipeline.
+ImageInfo ImageLoader::LoadImageFromHeif(_In_ IStream* imageStream)
+{
+    LoadImageFromHeifInt(imageStream);
+    return m_imageInfo;
+}
+
+bool ImageLoader::TryLoadPngHdr(_In_ IStream* stream, _In_ IWICBitmapFrameDecode* frame)
+{
+    STATSTG stat = {};
+    if (FAILED(stream->Stat(&stat, STATFLAG_NONAME)) || stat.cbSize.QuadPart < 20) return false;
+    // cICP is a small PNG ancillary chunk. Scan chunk headers, not image data.
+    ULONGLONG pos = 8;
+    int transfer = 0, primaries = 0;
+    while (pos + 12 <= stat.cbSize.QuadPart)
+    {
+        LARGE_INTEGER seek = {}; seek.QuadPart = pos;
+        BYTE header[8] = {}; ULONG got = 0;
+        if (FAILED(stream->Seek(seek, STREAM_SEEK_SET, nullptr)) ||
+            FAILED(stream->Read(header, 8, &got)) || got != 8) return false;
+        uint32_t size = (uint32_t(header[0]) << 24) | (uint32_t(header[1]) << 16) | (uint32_t(header[2]) << 8) | header[3];
+        if (size > stat.cbSize.QuadPart - pos - 12) return false;
+        if (memcmp(header + 4, "cICP", 4) == 0 && size == 4)
+        {
+            BYTE cicp[4] = {};
+            if (FAILED(stream->Read(cicp, 4, &got)) || got != 4) return false;
+            primaries = cicp[0]; transfer = cicp[1];
+            break;
+        }
+        if (memcmp(header + 4, "IDAT", 4) == 0 || memcmp(header + 4, "IEND", 4) == 0) break;
+        pos += uint64_t(size) + 12;
+    }
+    if (transfer != 16 && transfer != 18) return false;
+    UINT width = 0, height = 0;
+    if (FAILED(frame->GetSize(&width, &height)) || !width || !height || width > 32768 || height > 32768 ||
+        uint64_t(width) * height > 150000000ull) return false;
+    auto factory = m_deviceResources->GetWicImagingFactory();
+    ComPtr<IWICFormatConverter> converter;
+    ComPtr<IWICBitmap> bitmap;
+    ComPtr<IWICBitmapLock> lock;
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(frame, GUID_WICPixelFormat64bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) ||
+        FAILED(factory->CreateBitmap(width, height, GUID_WICPixelFormat128bppRGBAFloat, WICBitmapCacheOnLoad, &bitmap)) ||
+        FAILED(bitmap->Lock(nullptr, WICBitmapLockWrite, &lock))) return false;
+    UINT stride = 0, bufferSize = 0; WICInProcPointer output = nullptr;
+    if (FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&bufferSize, &output))) return false;
+    std::vector<uint16_t> row(static_cast<size_t>(width) * 4);
+    for (UINT y = 0; y < height; ++y)
+    {
+        WICRect rect = { 0, static_cast<INT>(y), static_cast<INT>(width), 1 };
+        if (FAILED(converter->CopyPixels(&rect, width * 8, width * 8, reinterpret_cast<BYTE*>(row.data())))) return false;
+        float* dst = reinterpret_cast<float*>(output + static_cast<size_t>(y) * stride);
+        for (UINT x = 0; x < width; ++x)
+        {
+            float r = row[4*x] / 65535.0f, g = row[4*x+1] / 65535.0f, b = row[4*x+2] / 65535.0f;
+            HdrTransfer::ToScRgb(transfer, primaries, r, g, b);
+            dst[4*x] = r; dst[4*x+1] = g; dst[4*x+2] = b; dst[4*x+3] = row[4*x+3] / 65535.0f;
+        }
+    }
+    WICPixelFormatGUID originalFormat = {};
+    ImageInfo sourceInfo = {};
+    if (SUCCEEDED(frame->GetPixelFormat(&originalFormat))) PopulatePixelFormatInfo(sourceInfo, originalFormat);
+    lock.Reset();
+    m_imageInfo.sourceTransfer = transfer;
+    LoadImageCommon(bitmap.Get());
+    if (m_imageInfo.isValid && sourceInfo.bitsPerChannel)
+    {
+        m_imageInfo.bitsPerChannel = sourceInfo.bitsPerChannel;
+        m_imageInfo.bitsPerPixel = sourceInfo.bitsPerPixel;
+    }
+    return true;
+}
+
+void ImageLoader::LoadImageFromHeifInt(_In_ IStream* imageStream)
+{
+    EnforceStates(1, ImageLoaderState::NotInitialized);
+    STATSTG stat = {};
+    IFRIMG(imageStream->Stat(&stat, STATFLAG_NONAME));
+    // Avoid unbounded allocations and ULONG truncation for corrupt inputs.
+    IFRIMG(stat.cbSize.QuadPart > 0 && stat.cbSize.QuadPart <= 512ull * 1024 * 1024 ? S_OK : E_INVALIDARG);
+    std::vector<BYTE> bytes(static_cast<size_t>(stat.cbSize.QuadPart));
+    LARGE_INTEGER zero = {};
+    IFRIMG(imageStream->Seek(zero, STREAM_SEEK_SET, nullptr));
+    ULONG read = 0;
+    IFRIMG(imageStream->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &read));
+    IFRIMG(read == bytes.size() ? S_OK : E_FAIL);
+
+    CHeifContext context;
+    IFRIMG(HEIFHR(heif_context_read_from_memory_without_copy(context.ptr, bytes.data(), bytes.size(), nullptr)));
+    CHeifHandle handle;
+    IFRIMG(HEIFHR(heif_context_get_primary_image_handle(context.ptr, &handle.ptr)));
+    int width = heif_image_handle_get_width(handle.ptr);
+    int height = heif_image_handle_get_height(handle.ptr);
+    int depth = heif_image_handle_get_luma_bits_per_pixel(handle.ptr);
+    IFRIMG(width > 0 && height > 0 && width <= 32768 && height <= 32768 &&
+        static_cast<uint64_t>(width) * height <= 150000000ull ? S_OK : E_INVALIDARG);
+
+    heif_color_profile_nclx* profile = nullptr;
+    int transfer = 0, primaries = 0;
+    if (heif_image_handle_get_nclx_color_profile(handle.ptr, &profile).code == heif_error_Ok && profile)
+    {
+        transfer = static_cast<int>(profile->transfer_characteristics);
+        primaries = static_cast<int>(profile->color_primaries);
+        heif_nclx_color_profile_free(profile);
+    }
+    m_nativeHeif = true;
+    m_nativeHeifLinear = transfer == 16 || transfer == 18;
+    m_imageInfo.isHeif = true;
+    m_imageInfo.sourceTransfer = transfer;
+    ResetGainMapMetadata();
+    const int gainmapType = TryLoadHdrGainMapHeic(imageStream);
+    // An HDR base rendition already contains the HDR picture. Its auxiliary
+    // map describes the alternate rendition, not an SDR base to be expanded.
+    m_imageInfo.hasIsoHeicHdrGainMap = !m_nativeHeifLinear && gainmapType == 5;
+    m_imageInfo.hasAppleHeicHdrGainMap = !m_nativeHeifLinear && gainmapType == 6;
+    m_nativeHeifHighPrecision = depth > 8 && !m_imageInfo.hasIsoHeicHdrGainMap && !m_imageInfo.hasAppleHeicHdrGainMap;
+
+    CHeifImage image;
+    auto chroma = (m_nativeHeifLinear || m_nativeHeifHighPrecision) ? heif_chroma_interleaved_RRGGBBAA_LE : heif_chroma_interleaved_RGBA;
+    IFRIMG(HEIFHR(heif_decode_image(handle.ptr, &image.ptr, heif_colorspace_RGB, chroma, nullptr)));
+    int stride = 0;
+    const uint8_t* pixels = heif_image_get_plane_readonly(image.ptr, heif_channel_interleaved, &stride);
+    IFRIMG(pixels && stride > 0 ? S_OK : E_FAIL);
+
+    auto factory = m_deviceResources->GetWicImagingFactory();
+    ComPtr<IWICBitmap> bitmap;
+    const GUID format = m_nativeHeifLinear ? GUID_WICPixelFormat128bppRGBAFloat :
+        m_nativeHeifHighPrecision ? GUID_WICPixelFormat64bppRGBA : GUID_WICPixelFormat32bppRGBA;
+    IFRIMG(factory->CreateBitmap(width, height, format, WICBitmapCacheOnLoad, &bitmap));
+    ComPtr<IWICBitmapLock> lock;
+    IFRIMG(bitmap->Lock(nullptr, WICBitmapLockWrite, &lock));
+    UINT outStride = 0, outSize = 0;
+    WICInProcPointer out = nullptr;
+    IFRIMG(lock->GetStride(&outStride));
+    IFRIMG(lock->GetDataPointer(&outSize, &out));
+
+    if (m_nativeHeifLinear)
+    {
+        const int pixelDepth = heif_image_get_bits_per_pixel_range(image.ptr, heif_channel_interleaved);
+        IFRIMG(pixelDepth > 0 && pixelDepth <= 16 ? S_OK : E_FAIL);
+        const float maxCode = static_cast<float>((1u << pixelDepth) - 1u);
+        for (int y = 0; y < height; ++y)
+        {
+            const uint16_t* src = reinterpret_cast<const uint16_t*>(pixels + static_cast<size_t>(y) * stride);
+            float* dst = reinterpret_cast<float*>(out + static_cast<size_t>(y) * outStride);
+            for (int x = 0; x < width; ++x)
+            {
+                float r = src[4*x] / maxCode, g = src[4*x+1] / maxCode, b = src[4*x+2] / maxCode;
+                HdrTransfer::ToScRgb(transfer, primaries, r, g, b);
+                dst[4*x] = r; dst[4*x+1] = g; dst[4*x+2] = b;
+                dst[4*x+3] = src[4*x+3] / maxCode;
+            }
+        }
+    }
+    else
+    {
+        if (m_nativeHeifHighPrecision)
+        {
+            const int pixelDepth = heif_image_get_bits_per_pixel_range(image.ptr, heif_channel_interleaved);
+            IFRIMG(pixelDepth > 0 && pixelDepth <= 16 ? S_OK : E_FAIL);
+            const unsigned maxCode = (1u << pixelDepth) - 1u;
+            for (int y = 0; y < height; ++y)
+            {
+                const uint16_t* src = reinterpret_cast<const uint16_t*>(pixels + static_cast<size_t>(y) * stride);
+                uint16_t* dst = reinterpret_cast<uint16_t*>(out + static_cast<size_t>(y) * outStride);
+                for (int x = 0; x < width * 4; ++x)
+                    dst[x] = static_cast<uint16_t>((uint64_t(src[x]) * 65535u + maxCode / 2) / maxCode);
+            }
+        }
+        else
+        {
+            for (int y = 0; y < height; ++y)
+                memcpy(out + static_cast<size_t>(y) * outStride, pixels + static_cast<size_t>(y) * stride, static_cast<size_t>(width) * 4);
+        }
+        size_t iccSize = heif_image_handle_get_raw_color_profile_size(handle.ptr);
+        if (iccSize > 0 && iccSize <= 16 * 1024 * 1024)
+        {
+            std::vector<BYTE> icc(iccSize);
+            if (heif_image_handle_get_raw_color_profile(handle.ptr, icc.data()).code == heif_error_Ok &&
+                SUCCEEDED(factory->CreateColorContext(&m_wicColorContext)) &&
+                SUCCEEDED(m_wicColorContext->InitializeFromMemory(icc.data(), static_cast<UINT>(icc.size()))))
+                m_imageInfo.countColorProfiles = 1;
+        }
+    }
+    lock.Reset();
+    LoadImageCommon(bitmap.Get());
+    if (m_imageInfo.isValid && depth > 0)
+    {
+        m_imageInfo.bitsPerChannel = depth;
+        m_imageInfo.bitsPerPixel = depth * 3;
+    }
+}
+
+Platform::Array<float>^ ImageLoader::GetHistogram()
+{
+    const unsigned bins = 96;
+    auto values = ref new Platform::Array<float>(bins * 2 * 3);
+    IWICBitmapSource* input = m_cpuMergedWICBitmapSource ? m_cpuMergedWICBitmapSource.Get() : m_wicCachedSource.Get();
+    if (!input) return values;
+    UINT width = 0, height = 0;
+    if (FAILED(input->GetSize(&width, &height)) || width == 0 || height == 0 || width > 32768) return values;
+    ComPtr<IWICFormatConverter> converter;
+    auto factory = m_deviceResources->GetWicImagingFactory();
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(input, GUID_WICPixelFormat128bppRGBAFloat, WICBitmapDitherTypeNone,
+            nullptr, 0, WICBitmapPaletteTypeCustom))) return values;
+    const UINT step = max(1u, (max(width, height) + 511) / 512);
+    std::vector<float> row(static_cast<size_t>(width) * 4);
+    // scRGB has 80-nit units. HDR reference white is 203 nits; ordinary SDR
+    // images use their own white (1.0). Each side has 96 bins as in ArkUgreen.
+    const float reference = m_imageInfo.imageKind == AdvancedColorKind::HighDynamicRange && !m_cpuMergedWICBitmapSource ? 203.0f / 80.0f : 1.0f;
+    for (UINT y = 0; y < height; y += step)
+    {
+        WICRect rect = { 0, static_cast<INT>(y), static_cast<INT>(width), 1 };
+        if (FAILED(converter->CopyPixels(&rect, width * 16, width * 16, reinterpret_cast<BYTE*>(row.data())))) continue;
+        for (UINT x = 0; x < width; x += step)
+        {
+            if (row[4*x+3] <= 0.0f) continue;
+            for (unsigned channel = 0; channel < 3; ++channel)
+            {
+                float v = max(0.0f, row[4*x+channel] / reference);
+                if (!std::isfinite(v)) continue;
+                unsigned bin;
+                if (v <= 1.0f)
+                {
+                    float encoded = v <= 0.0031308f ? 12.92f * v : 1.055f * powf(v, 1.0f/2.4f) - 0.055f;
+                    bin = min(bins - 1, static_cast<unsigned>(encoded * bins));
+                }
+                else
+                {
+                    float stops = min(4.0f, log2f(v));
+                    bin = bins + min(bins - 1, static_cast<unsigned>(stops * bins / 4.0f));
+                }
+                values[channel * bins * 2 + bin] += 1.0f;
+            }
+        }
+    }
+    return values;
+}
+
 ImageInfo ImageLoader::LoadImageFromWic(_In_ IStream* imageStream)
 {
     LoadImageFromWicInt(imageStream);
@@ -913,6 +1157,9 @@ void ImageLoader::LoadImageFromWicInt(_In_ IStream* imageStream)
 
     GUID fmt;
     IFRIMG(decoder->GetContainerFormat(&fmt));
+
+    if (fmt == GUID_ContainerFormatPng && TryLoadPngHdr(imageStream, frame.Get()))
+        return;
 
     ResetGainMapMetadata();
     m_imageInfo.hasHdrGainMapHeadroom = false;
@@ -1147,7 +1394,7 @@ void ImageLoader::LoadImageCommon(_In_ IWICBitmapSource* source)
     IFRIMG(source->GetPixelFormat(&imageFmt));
 
     if (m_imageInfo.forceBT2100ColorSpace == true &&
-        m_imageInfo.isHeif == true)
+        m_imageInfo.isHeif == true && !m_nativeHeif)
     {
         // For compat, IWICBitmapSource::GetPixelFormat() always returns 8bpc,
         // the caller must specifically ask for 10bpc data; see CreateHeifHdr10CpuResources.
@@ -1165,7 +1412,7 @@ void ImageLoader::LoadImageCommon(_In_ IWICBitmapSource* source)
 
     // Gainmaps generally are 1/2 pixel size of the main image, but we don't restrict this.
 
-    if (m_imageInfo.isHeif == true &&
+    if (m_imageInfo.isHeif == true && !m_nativeHeif &&
         m_imageInfo.forceBT2100ColorSpace == true)
     {
         CreateHeifHdr10CpuResources(source);
@@ -1205,7 +1452,7 @@ void ImageLoader::LoadImageCommon(_In_ IWICBitmapSource* source)
                                                  // is possible to further optimize this for memory usage.
         }
 
-        if (m_imageInfo.isHeif == true && m_imageInfo.forceBT2100ColorSpace == false)
+        if (m_imageInfo.isHeif == true && !m_nativeHeifLinear && !m_nativeHeifHighPrecision && m_imageInfo.forceBT2100ColorSpace == false)
         {
             fmt = GUID_WICPixelFormat32bppPBGRA;
         }
@@ -1857,9 +2104,7 @@ int ImageLoader::TryLoadHdrGainMapHeic(IStream* imageStream)
     STATSTG stats = {};
     HRESULT hr = imageStream->Stat(&stats, STATFLAG_NONAME);
     const bool hasStat = SUCCEEDED(hr);
-    if (!hasStat)
-
-    if (hasStat && stats.cbSize.QuadPart > UINT_MAX)
+    if (!hasStat || stats.cbSize.QuadPart > UINT_MAX)
     {
         return 0;
     }
@@ -2053,7 +2298,7 @@ int ImageLoader::TryLoadHdrGainMapHeic(IStream* imageStream)
         CHeifHandle auxHandle;
         IFRF(HEIFHR(heif_image_handle_get_auxiliary_image_handle(mainHandle.ptr, i, &auxHandle.ptr)));
 
-        CHeifAuxType type;
+        CHeifAuxType type(auxHandle.ptr);
         IFRF(HEIFHR(heif_image_handle_get_auxiliary_type(auxHandle.ptr, &type.ptr)));
 
         const bool isAppleGainMap = type.IsAppleHdrGainMap();
@@ -2918,12 +3163,12 @@ void ImageLoader::CreateDeviceDependentResourcesInternal()
     auto context = m_deviceResources->GetD2DDeviceContext();
 
     // Load the image from WIC using ID2D1ImageSource.
-    if (m_imageInfo.isHeif == true &&
+    if (m_imageInfo.isHeif == true && !m_nativeHeif &&
         m_imageInfo.forceBT2100ColorSpace == true)
     {
         CreateHeifHdr10GpuResources();
     }
-    else if (m_imageInfo.isHeif == true)
+    else if (m_imageInfo.isHeif == true && !m_nativeHeifLinear && !m_nativeHeifHighPrecision)
     {
         CreateHeifSdrGpuResources();
     }
@@ -3538,6 +3783,14 @@ void ImageLoader::CreateCpuMergedBitmap()
 
         gainMapDelta[c] = gainMapMax[c] - gainMapMin[c];
     }
+    // Gain-map channels are 8-bit. Evaluate their transfer functions once
+    // per code value instead of six powf calls for every photo pixel.
+    float gainFactors[3][256] = {};
+    if (applyGainMap)
+    {
+        for (int c = 0; c < 3; ++c)
+            GainMapMath::BuildFactorTable(gainMapMin[c], gainMapDelta[c], gainMapGamma[c], gainFactors[c]);
+    }
 
     //for (UINT y = 0; y < height; y++)
     //{
@@ -3616,18 +3869,9 @@ void ImageLoader::CreateCpuMergedBitmap()
         for (UINT x = 0; x < width; x++)
         {
             // Read main pixels (PBGRA8) and convert to linear space.
-            float R_main = mainRow[4 * x + 2] / 255.0f;
-            float G_main = mainRow[4 * x + 1] / 255.0f;
-            float B_main = mainRow[4 * x + 0] / 255.0f;
-
-            // Convert using sRGBToLinear.
-            // R_main = sRGBToLinear(R_main);
-            // G_main = sRGBToLinear(G_main);
-            // B_main = sRGBToLinear(B_main);
-
-            R_main = lut_sRGBToLinear(R_main);
-            G_main = lut_sRGBToLinear(G_main);
-            B_main = lut_sRGBToLinear(B_main);
+            float R_main = sRGBToLinearLUT[mainRow[4 * x + 2]];
+            float G_main = sRGBToLinearLUT[mainRow[4 * x + 1]];
+            float B_main = sRGBToLinearLUT[mainRow[4 * x + 0]];
 
             // Read gain map pixels (PBGRA8).
             UINT gainX = static_cast<UINT>((static_cast<uint64_t>(x) * gainWidth) / width);
@@ -3637,41 +3881,11 @@ void ImageLoader::CreateCpuMergedBitmap()
             }
 
             BYTE* gainPixel = gainRow + 4 * gainX;
-            float gainB = gainPixel[0] / 255.0f; // [0.0, 1.0]
-            float gainG = gainPixel[1] / 255.0f;
-            float gainR = gainPixel[2] / 255.0f;
-
-
-            /* gainB = lut_sRGBToLinear(gainB);
-             gainG = lut_sRGBToLinear(gainG);
-             gainR = lut_sRGBToLinear(gainR);*/
-
-
-             // Apply the gain map formula.
             if (applyGainMap)
             {
-                float gainRValue = gainR;
-                float gainGValue = gainG;
-                float gainBValue = gainB;
-
-                if (gainRValue < 0.0f) gainRValue = 0.0f;
-                if (gainRValue > 1.0f) gainRValue = 1.0f;
-                if (gainGValue < 0.0f) gainGValue = 0.0f;
-                if (gainGValue > 1.0f) gainGValue = 1.0f;
-                if (gainBValue < 0.0f) gainBValue = 0.0f;
-                if (gainBValue > 1.0f) gainBValue = 1.0f;
-
-                float gainRLog = gainMapMin[0] + gainMapDelta[0] * powf(gainRValue, gainMapGamma[0]);
-                float gainGLog = gainMapMin[1] + gainMapDelta[1] * powf(gainGValue, gainMapGamma[1]);
-                float gainBLog = gainMapMin[2] + gainMapDelta[2] * powf(gainBValue, gainMapGamma[2]);
-
-                float gainRFactor = powf(2.0f, gainRLog);
-                float gainGFactor = powf(2.0f, gainGLog);
-                float gainBFactor = powf(2.0f, gainBLog);
-
-                R_main = (R_main + offsetSdr[0]) * gainRFactor - offsetHdr[0];
-                G_main = (G_main + offsetSdr[1]) * gainGFactor - offsetHdr[1];
-                B_main = (B_main + offsetSdr[2]) * gainBFactor - offsetHdr[2];
+                R_main = (R_main + offsetSdr[0]) * gainFactors[0][gainPixel[2]] - offsetHdr[0];
+                G_main = (G_main + offsetSdr[1]) * gainFactors[1][gainPixel[1]] - offsetHdr[1];
+                B_main = (B_main + offsetSdr[2]) * gainFactors[2][gainPixel[0]] - offsetHdr[2];
             }
 
             // Write output pixel (RGBA half).

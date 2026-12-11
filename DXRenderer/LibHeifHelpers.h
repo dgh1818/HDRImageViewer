@@ -1,6 +1,7 @@
 #pragma once
 #include "pch.h"
 #include <cstring>
+#include <new>
 
 namespace DXRenderer
 {
@@ -9,7 +10,7 @@ namespace DXRenderer
     /// </summary>
     class CHeifContext {
     public:
-        CHeifContext() { ptr = heif_context_alloc(); if (!ptr) throw; }
+        CHeifContext() { ptr = heif_context_alloc(); if (!ptr) throw std::bad_alloc(); }
         ~CHeifContext() { if (ptr) heif_context_free(ptr); }
         heif_context* ptr = nullptr;
     };
@@ -46,8 +47,11 @@ namespace DXRenderer
     /// </summary>
     class CHeifAuxType {
     public:
-        ~CHeifAuxType() { if (ptr) free((void*)ptr); }
-        bool IsAppleHdrGainMap() { return strcmp(ptr, "urn:com:apple:photo:2020:aux:hdrgainmap") == 0; }
+        explicit CHeifAuxType(const heif_image_handle* imageHandle) : handle(imageHandle) {}
+        CHeifAuxType(const CHeifAuxType&) = delete;
+        CHeifAuxType& operator=(const CHeifAuxType&) = delete;
+        ~CHeifAuxType() { if (ptr) heif_image_handle_release_auxiliary_type(handle, &ptr); }
+        bool IsAppleHdrGainMap() { return ptr && strcmp(ptr, "urn:com:apple:photo:2020:aux:hdrgainmap") == 0; }
         bool IsIsoHdrGainMap()
         {
             if (!ptr)
@@ -63,5 +67,7 @@ namespace DXRenderer
             return strstr(ptr, "iso:std:iso:ts:21496") != nullptr && strstr(ptr, "gainmap") != nullptr;
         }
         const char* ptr = nullptr;
+    private:
+        const heif_image_handle* handle;
     };
 }
